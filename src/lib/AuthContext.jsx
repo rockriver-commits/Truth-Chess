@@ -1,9 +1,25 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import React, { createContext, useState, useContext, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { appParams } from '@/lib/app-params';
 import { createAxiosClient } from '@base44/sdk/dist/utils/axios-client';
 
 const AuthContext = createContext();
+
+// Drop a stale/expired session token. Truth Chess is public: an invalid token
+// must fall back to guest play, never bounce the visitor to /login and back in
+// an endless redirect loop.
+function clearStaleToken() {
+  try {
+    localStorage.removeItem('base44_access_token');
+    localStorage.removeItem('token');
+  } catch (e) {
+    // storage unavailable — nothing to clear
+  }
+}
+
+// Longest the boot check may hold the app on its loading spinner. If the
+// settings/auth calls hang, the app renders as a guest instead of never loading.
+const BOOT_TIMEOUT_MS = 12000;
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
@@ -14,8 +30,16 @@ export const AuthProvider = ({ children }) => {
   const [authChecked, setAuthChecked] = useState(false);
   const [appPublicSettings, setAppPublicSettings] = useState(null); // Contains only { id, public_settings }
 
+  const bootTimerRef = useRef(null);
+
   useEffect(() => {
+    bootTimerRef.current = setTimeout(() => {
+      setIsLoadingPublicSettings(false);
+      setIsLoadingAuth(false);
+      setAuthChecked(true);
+    }, BOOT_TIMEOUT_MS);
     checkAppState();
+    return () => clearTimeout(bootTimerRef.current);
   }, []);
 
   const checkAppState = async () => {
@@ -54,10 +78,13 @@ export const AuthProvider = ({ children }) => {
         if (appError.status === 403 && appError.data?.extra_data?.reason) {
           const reason = appError.data.extra_data.reason;
           if (reason === 'auth_required') {
-            setAuthError({
-              type: 'auth_required',
-              message: 'Authentication required'
-            });
+            // Only reachable with a bad/expired token on this public app —
+            // clearing it lets the visitor keep playing as a guest instead of
+            // looping between the app and the login page.
+            clearStaleToken();
+            setUser(null);
+            setIsAuthenticated(false);
+            setAuthChecked(true);
           } else if (reason === 'user_not_registered') {
             setAuthError({
               type: 'user_not_registered',
@@ -104,12 +131,12 @@ export const AuthProvider = ({ children }) => {
       setIsAuthenticated(false);
       setAuthChecked(true);
       
-      // If user auth fails, it might be an expired token
+      // An expired/invalid token is not fatal on a public app: clear it and
+      // stay signed out as a guest rather than redirecting to login in a loop.
       if (error.status === 401 || error.status === 403) {
-        setAuthError({
-          type: 'auth_required',
-          message: 'Authentication required'
-        });
+        clearStaleToken();
+        setUser(null);
+        setIsAuthenticated(false);
       }
     }
   };
