@@ -36,9 +36,17 @@ const AuthenticatedApp = () => {
     if (authError.type === 'user_not_registered') {
       return <UserNotRegisteredError />;
     } else if (authError.type === 'auth_required') {
-      // Redirect to login automatically
-      navigateToLogin();
-      return null;
+      // Never redirect while already on an auth page: redirectToLogin() puts
+      // the current URL into ?from_url=, so redirecting from /login back to
+      // /login re-encodes the URL on every hop and grows without limit (the
+      // endless login loop). Auth pages render normally instead.
+      const onAuthPage = /^\/(login|register|forgot-password|reset-password|mfa)(\/|$)/.test(
+        window.location.pathname
+      );
+      if (!onAuthPage) {
+        navigateToLogin();
+        return null;
+      }
     }
   }
 
